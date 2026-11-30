@@ -6,15 +6,19 @@ import { withErrors } from "@/lib/apiHandler";
 
 const NAME_MAX = 80;
 
-// Validates one {name, phone} entry; phone is optional (the WhatsApp contact can then be picked when sending)
-const parseEntry = (raw: unknown): { name: string; phone: string | null } | string => {
-  const { name, phone } = (raw ?? {}) as { name?: unknown; phone?: unknown };
+// Validates one {name, phone, personal} entry; phone is optional (the WhatsApp contact can then be picked when
+// sending). Without a number, `personal` tells a personal invitation from a group one (the default for old callers).
+const parseEntry = (raw: unknown): { name: string; phone: string | null; personal: boolean } | string => {
+  const { name, phone, personal } = (raw ?? {}) as { name?: unknown; phone?: unknown; personal?: unknown };
   const cleanName = typeof name === "string" ? cleanText(name) : "";
   if (cleanName.length < 2 || cleanName.length > NAME_MAX) return `Nama tamu harus 2-${NAME_MAX} karakter.`;
-  if (typeof phone !== "string" || phone.trim() === "") return { name: cleanName, phone: null };
+  if (typeof phone !== "string" || phone.trim() === "") return { name: cleanName, phone: null, personal: personal === true };
   const normalized = normalizePhone(phone);
-  return normalized ? { name: cleanName, phone: normalized } : `Nomor WhatsApp "${phone}" tidak valid.`;
+  // With a number it is a personal invitation, and stays one if the number is removed later
+  return normalized ? { name: cleanName, phone: normalized, personal: true } : `Nomor WhatsApp "${phone}" tidak valid.`;
 };
+
+const membersOf = (all: Guest[], groupId: string) => all.filter((guest) => guest.groupId === groupId).length;
 
 const cleanName = (raw: unknown, what: string): string | { error: string } => {
   const name = typeof raw === "string" ? cleanText(raw) : "";
@@ -75,7 +79,7 @@ export const POST = withErrors(async (request: Request) => {
   const entries = guests.map(parseEntry);
   const errors = entries.map((entry, idx) => (typeof entry === "string" ? `Baris ${idx + 1}: ${entry}` : null)).filter(Boolean);
   if (errors.length) return Response.json({ error: errors.join("\n") }, { status: 400 });
-  const added = await addGuests(entries as { name: string; phone: string | null }[]);
+  const added = await addGuests(entries as { name: string; phone: string | null; personal: boolean }[]);
   return Response.json({ guests: added }, { status: 201 });
 });
 
@@ -89,30 +93,64 @@ export const PATCH = withErrors(async (request: Request) => {
     groupId?: unknown;
     newGroup?: unknown;
     resetSent?: unknown;
+    personal?: unknown;
+    setPersonal?: unknown;
   };
   // "Reset semua status": every invitation back to "Belum dikirim"
   if (body.resetSent === "all") return Response.json({ reset: await resetAllSent() });
+
+  // Several invitations without a number at once: { setPersonal: { ids, personal } }. A group invitation that already
+  // has members stays a group (its members would lose their group); those are reported as skipped.
+  if (body.setPersonal && typeof body.setPersonal === "object") {
+    const { ids, personal } = body.setPersonal as { ids?: unknown; personal?: unknown };
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 1000 || typeof personal !== "boolean") {
+      return Response.json({ error: "Pilih tamu yang akan diubah." }, { status: 400 });
+    }
+    const all = await listGuests();
+    const changed: Guest[] = [];
+    const skipped: string[] = [];
+    for (const id of new Set(ids.filter((id): id is string => typeof id === "string"))) {
+      const guest = all.find((g) => g.id === id);
+      // Only invitations made in the admin without a number have a kind to change
+      if (!guest || (guest.source ?? "admin") !== "admin" || guest.phone || Boolean(guest.personal) === personal) continue;
+      if (personal && membersOf(all, guest.id) > 0) {
+        skipped.push(guest.name);
+        continue;
+      }
+      const updated = await updateGuest(guest.id, { personal });
+      if (updated) changed.push(updated);
+    }
+    return Response.json({ changed: changed.length, skipped });
+  }
   if (typeof body.id !== "string") return Response.json({ error: "ID tamu wajib diisi." }, { status: 400 });
 
   const current = await getGuest(body.id);
   if (!current) return Response.json({ error: "Tamu tidak ditemukan." }, { status: 404 });
 
-  const changes: { name?: string; phone?: string | null; sentAt?: string | null; groupId?: string | null } = {};
-  if (body.name !== undefined || body.phone !== undefined) {
+  const changes: { name?: string; phone?: string | null; sentAt?: string | null; groupId?: string | null; personal?: boolean } = {};
+  if (body.name !== undefined || body.phone !== undefined || typeof body.personal === "boolean") {
     // Fields left out keep their current value
-    const entry = parseEntry({ name: body.name ?? current.name, phone: body.phone !== undefined ? body.phone : (current.phone ?? "") });
+    const entry = parseEntry({
+      name: body.name ?? current.name,
+      phone: body.phone !== undefined ? body.phone : (current.phone ?? ""),
+      personal: typeof body.personal === "boolean" ? body.personal : Boolean(current.personal),
+    });
     if (typeof entry === "string") return Response.json({ error: entry }, { status: 400 });
-    // A number turns a group invitation into a personal one; its members would lose their group
-    if (isGroupInvite(current) && entry.phone) {
-      const members = (await listGuests()).filter((guest) => guest.groupId === current.id).length;
+    // Turning a group invitation into a personal one (a number, or marked personal) would leave its members groupless
+    if (isGroupInvite(current) && !isGroupInvite({ ...current, ...entry })) {
+      const members = membersOf(await listGuests(), current.id);
       if (members > 0) {
         return Response.json(
-          { error: `Undangan grup ini sudah punya ${members} anggota, jadi tidak bisa diberi nomor WhatsApp. Buat undangan pribadi baru untuk nomor ini.` },
+          {
+            error: `Undangan grup ini sudah punya ${members} anggota yang membuat QR dari linknya, jadi tetap harus berupa undangan grup. Buat undangan pribadi baru jika perlu.`,
+          },
           { status: 409 },
         );
       }
     }
-    Object.assign(changes, entry);
+    // Only invitations made in the admin have a kind; for the others it stays untouched
+    if ((current.source ?? "admin") !== "admin") Object.assign(changes, { name: entry.name, phone: entry.phone });
+    else Object.assign(changes, entry);
   }
   if (typeof body.sent === "boolean") changes.sentAt = body.sent ? new Date().toISOString() : null;
 

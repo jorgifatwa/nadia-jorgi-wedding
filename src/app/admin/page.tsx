@@ -37,6 +37,8 @@ interface Guest {
   // Added in this admin, took a QR from a group link, added at the reception desk, or a paper invitation added in the
   // guest list; missing = "admin"
   source?: "admin" | "self" | "desk" | "paper";
+  // Admin entries without a number: a personal invitation (number unknown) instead of a group one
+  personal?: boolean;
   checkedInAt?: string | null;
   groupId?: string | null;
 }
@@ -1009,6 +1011,13 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
   const [saving, setSaving] = useState<"single" | "bulk" | "template" | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "sent" | "unsent">("all");
+  const [kindFilter, setKindFilter] = useState<"all" | "personal" | "group">("all");
+  // Kind of an invitation added without a number (with one it is always personal), for the form and the bulk import
+  const [newKind, setNewKind] = useState<"personal" | "group">("personal");
+  const [bulkKind, setBulkKind] = useState<"personal" | "group">("personal");
+  // Invitations without a number ticked for "Jadikan Pribadi / Grup"
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [changingKind, setChangingKind] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
   // The message template and its preview live in a side panel, so the guest list gets the full width
   const [templateOpen, setTemplateOpen] = useState(false);
@@ -1057,7 +1066,7 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
     setGuests(guestData.guests.filter((guest) => (guest.source ?? "admin") === "admin"));
   };
 
-  const addEntries = async (entries: { name: string; phone: string }[], kind: "single" | "bulk", onDone: () => void) => {
+  const addEntries = async (entries: { name: string; phone: string; personal: boolean }[], kind: "single" | "bulk", onDone: () => void) => {
     if (saving) return;
     const invalid = entries.find((entry) => entry.phone && !normalizePhone(entry.phone));
     if (invalid) {
@@ -1156,6 +1165,36 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
       },
     });
 
+  const toggleSelected = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  const changeKind = async (personal: boolean) => {
+    if (changingKind || selected.size === 0) return;
+    setChangingKind(true);
+    setNotice(null);
+    try {
+      const data = await api<{ changed: number; skipped: string[] }>("/api/admin/guests", {
+        method: "PATCH",
+        body: JSON.stringify({ setPersonal: { ids: [...selected], personal } }),
+      });
+      await reloadGuests();
+      setSelected(new Set());
+      const kindLabel = personal ? "undangan pribadi" : "undangan grup";
+      const skipped = data.skipped.length
+        ? `\n${data.skipped.length} tetap undangan grup karena sudah ada tamu yang membuat QR dari linknya: ${data.skipped.join(", ")}.`
+        : "";
+      setNotice({ kind: data.skipped.length && !data.changed ? "error" : "success", text: `${data.changed} undangan diubah menjadi ${kindLabel}.${skipped}` });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setChangingKind(false);
+    }
+  };
+
   const openTemplate = (guest?: Guest) => {
     if (guest) setPreviewId(guest.id);
     setTemplateOpen(true);
@@ -1184,9 +1223,14 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
     const q = query.trim().toLowerCase();
     const digits = q.replace(/\D/g, "");
     const matchesQuery = (g: Guest) => !q || g.name.toLowerCase().includes(q) || (digits !== "" && (g.phone ?? "").includes(digits));
-    return newestFirst(guests).filter((g) => (statusFilter === "all" || (statusFilter === "sent" ? g.sentAt : !g.sentAt)) && matchesQuery(g));
-  }, [guests, query, statusFilter]);
+    const matchesKind = (g: Guest) => kindFilter === "all" || (kindFilter === "group") === isGroupInvite(g);
+    return newestFirst(guests).filter(
+      (g) => (statusFilter === "all" || (statusFilter === "sent" ? g.sentAt : !g.sentAt)) && matchesKind(g) && matchesQuery(g),
+    );
+  }, [guests, query, statusFilter, kindFilter]);
   const pagination = usePagination(visible);
+  // Rows of this page whose kind can change (no number)
+  const selectablePage = pagination.pageItems.filter((g) => !g.phone);
 
   const previewGuest = guests.find((g) => g.id === previewId) ?? guests[0];
   const sentCount = guests.filter((g) => g.sentAt).length;
@@ -1220,7 +1264,7 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                addEntries([{ name, phone }], "single", () => {
+                addEntries([{ name, phone, personal: newKind === "personal" }], "single", () => {
                   setName("");
                   setPhone("");
                 });
@@ -1239,11 +1283,27 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
                 placeholder="No. WhatsApp (opsional)"
                 className="w-56 rounded-lg border border-[#d9d2c5] px-3 py-2 text-sm outline-none focus:border-[#24412f]"
               />
+              <select
+                value={phone.trim() ? "personal" : newKind}
+                onChange={(e) => setNewKind(e.target.value as typeof newKind)}
+                disabled={phone.trim() !== ""}
+                aria-label="Jenis undangan"
+                title={phone.trim() ? "Dengan nomor WhatsApp selalu undangan pribadi" : undefined}
+                className="w-44 rounded-lg border border-[#d9d2c5] bg-white px-3 py-2 text-sm outline-none focus:border-[#24412f] disabled:bg-[#faf8f4] disabled:text-[#8a8374]"
+              >
+                <option value="personal">Undangan pribadi</option>
+                <option value="group">Undangan grup</option>
+              </select>
               <Button type="submit" variant="primary" disabled={name.trim().length < 2 || saving !== null} className="w-[136px]">
                 {saving === "single" && <Spinner />}
                 {saving === "single" ? "Menambah..." : "Tambah"}
               </Button>
             </form>
+            <p className="mt-2 text-xs leading-relaxed text-[#8a8374]">
+              <span className="font-medium text-[#5c645d]">Pribadi</span>: satu tamu atau keluarga, nomor boleh kosong (kirim dengan pilih kontak
+              saat Kirim WA). <span className="font-medium text-[#5c645d]">Grup</span>: link dibagikan di grup WhatsApp, tiap tamu membuat QR atas
+              namanya sendiri.
+            </p>
             <details className="mt-4">
               <summary className="cursor-pointer text-sm font-medium text-[#24412f]">Impor banyak tamu sekaligus</summary>
               <p className="mt-2 text-xs text-[#8a8374]">
@@ -1256,15 +1316,27 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
                 placeholder={"Bapak Ahmad & Keluarga, 081234567890\nSiti Aminah, 0857-1111-2222\nRekan Kantor"}
                 className="mt-2 w-full rounded-lg border border-[#d9d2c5] px-3 py-2 font-mono text-sm outline-none focus:border-[#24412f]"
               />
-              <Button
-                className="mt-2"
-                variant="primary"
-                disabled={!bulk.trim() || saving !== null}
-                onClick={() => addEntries(parseBulk(bulk), "bulk", () => setBulk(""))}
-              >
-                {saving === "bulk" && <Spinner />}
-                {saving === "bulk" ? `Mengimpor ${parseBulk(bulk).length} tamu...` : `Impor ${parseBulk(bulk).length || ""} Tamu`}
-              </Button>
+              <div className="mt-2 flex items-center gap-3">
+                <Button
+                  variant="primary"
+                  disabled={!bulk.trim() || saving !== null}
+                  onClick={() => addEntries(parseBulk(bulk).map((entry) => ({ ...entry, personal: bulkKind === "personal" })), "bulk", () => setBulk(""))}
+                >
+                  {saving === "bulk" && <Spinner />}
+                  {saving === "bulk" ? `Mengimpor ${parseBulk(bulk).length} tamu...` : `Impor ${parseBulk(bulk).length || ""} Tamu`}
+                </Button>
+                <label className="flex items-center gap-2 text-sm text-[#5c645d]">
+                  Tamu tanpa nomor dijadikan
+                  <select
+                    value={bulkKind}
+                    onChange={(e) => setBulkKind(e.target.value as typeof bulkKind)}
+                    className="rounded-lg border border-[#d9d2c5] bg-white px-2.5 py-1.5 text-sm outline-none focus:border-[#24412f]"
+                  >
+                    <option value="personal">Undangan pribadi</option>
+                    <option value="group">Undangan grup</option>
+                  </select>
+                </label>
+              </div>
             </details>
           </div>
 
@@ -1290,6 +1362,19 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
               <option value="unsent">Belum dikirim</option>
               <option value="sent">Sudah dikirim</option>
             </select>
+            <select
+              value={kindFilter}
+              onChange={(e) => {
+                setKindFilter(e.target.value as typeof kindFilter);
+                pagination.setPage(1);
+              }}
+              aria-label="Jenis undangan"
+              className="rounded-lg border border-[#d9d2c5] bg-white px-3 py-2 text-sm outline-none focus:border-[#24412f]"
+            >
+              <option value="all">Semua jenis</option>
+              <option value="personal">Undangan pribadi</option>
+              <option value="group">Undangan grup</option>
+            </select>
             <Button onClick={() => openTemplate()} disabled={!loaded} className="ml-auto">
               <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
@@ -1306,11 +1391,50 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
             </Button>
           </div>
 
+          {selected.size > 0 && (
+            <div className="mt-3 flex items-center gap-3 rounded-xl border border-[#c9dccf] bg-[#eef6f0] px-4 py-2.5 text-sm text-[#1f3a2a]">
+              <span className="font-medium">{selected.size} undangan dipilih</span>
+              <span className="text-xs text-[#5c645d]">Link yang sudah terkirim tetap sama, tidak perlu dikirim ulang.</span>
+              <div className="ml-auto flex gap-2">
+                <Button variant="primary" onClick={() => changeKind(true)} disabled={changingKind}>
+                  {changingKind && <Spinner />}
+                  Jadikan Pribadi
+                </Button>
+                <Button onClick={() => changeKind(false)} disabled={changingKind}>
+                  Jadikan Grup
+                </Button>
+                <Button onClick={() => setSelected(new Set())} disabled={changingKind}>
+                  Batal
+                </Button>
+              </div>
+            </div>
+          )}
+
           <div className="mt-3 overflow-hidden rounded-xl border border-[#e5dfd3] bg-white">
             <table className={`w-full text-left text-sm transition-opacity ${loading && loaded ? "opacity-50" : ""}`} aria-busy={loading}>
               {loading && loaded && <LoadingCaption />}
               <thead className="bg-[#faf8f4] text-xs uppercase tracking-wider text-[#8a8374]">
                 <tr>
+                  <th className="w-10 py-3 pl-4">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua undangan tanpa nomor di halaman ini"
+                      title="Pilih semua undangan tanpa nomor di halaman ini"
+                      checked={selectablePage.length > 0 && selectablePage.every((g) => selected.has(g.id))}
+                      disabled={selectablePage.length === 0}
+                      onChange={(e) =>
+                        setSelected((prev) => {
+                          const next = new Set(prev);
+                          for (const g of selectablePage) {
+                            if (e.target.checked) next.add(g.id);
+                            else next.delete(g.id);
+                          }
+                          return next;
+                        })
+                      }
+                      className="h-4 w-4 accent-[#24412f]"
+                    />
+                  </th>
                   <th className="px-4 py-3 font-medium">Nama</th>
                   <th className="w-44 px-4 py-3 font-medium">WhatsApp</th>
                   <th className="w-40 px-4 py-3 font-medium">Status</th>
@@ -1318,10 +1442,26 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#efe9de] text-[#1f2a22]">
-                {!loaded && <SkeletonRows columns={["w-36", "w-28", "w-24", "ml-auto w-80"]} />}
+                {!loaded && <SkeletonRows columns={["w-4", "w-36", "w-28", "w-24", "ml-auto w-80"]} />}
                 {pagination.pageItems.map((guest) => (
                   <tr key={guest.id} className={templateOpen && previewGuest?.id === guest.id ? "bg-[#f5f1e8]" : "hover:bg-[#fcfbf8]"}>
-                    <td className="px-4 py-3 font-medium [overflow-wrap:anywhere]">{guest.name}</td>
+                    <td className="py-3 pl-4">
+                      <input
+                        type="checkbox"
+                        aria-label={`Pilih ${guest.name}`}
+                        checked={selected.has(guest.id)}
+                        disabled={!!guest.phone}
+                        title={guest.phone ? "Undangan dengan nomor WhatsApp selalu pribadi" : undefined}
+                        onChange={() => toggleSelected(guest.id)}
+                        className="h-4 w-4 accent-[#24412f] disabled:opacity-30"
+                      />
+                    </td>
+                    <td className="px-4 py-3 font-medium [overflow-wrap:anywhere]">
+                      {guest.name}
+                      {isGroupInvite(guest) && (
+                        <span className="ml-2 inline-block rounded-full bg-[#e8eef6] px-2 py-0.5 align-middle text-[11px] font-medium text-[#3d5a80]">Grup</span>
+                      )}
+                    </td>
                     <td className="whitespace-nowrap px-4 py-3 text-[#3d463f]">{guest.phone ? formatPhone(guest.phone) : <span className="text-[#b3ab9c]">Pilih saat kirim</span>}</td>
                     <td className="px-4 py-3">
                       {guest.sentAt ? (
@@ -1388,7 +1528,7 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
                 ))}
                 {loaded && !loading && visible.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="px-4 py-12 text-center text-[#8a8374]">
+                    <td colSpan={5} className="px-4 py-12 text-center text-[#8a8374]">
                       {guests.length === 0 ? "Belum ada tamu. Tambahkan tamu di atas." : "Tidak ada tamu yang cocok."}
                     </td>
                   </tr>
@@ -1439,8 +1579,9 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
   );
 };
 
-// An admin entry without a WhatsApp number is a group invitation (shared in a WhatsApp group), not a person
-const isGroupInvite = (guest: Guest) => (guest.source ?? "admin") === "admin" && !guest.phone;
+// An admin entry without a WhatsApp number is a group invitation (shared in a WhatsApp group), not a person, unless it
+// is marked as a personal invitation whose number isn't known
+const isGroupInvite = (guest: Guest) => (guest.source ?? "admin") === "admin" && !guest.phone && !guest.personal;
 
 const sourceLabel = (guest: Guest, groupNames: Map<string, string>) => {
   if (guest.source === "self") {
@@ -2185,7 +2326,9 @@ const GuestFormModal: React.FC<{
   const editsPhone = !!editing && (editing.source ?? "admin") === "admin";
   const [phone, setPhone] = useState(editing?.phone ? formatPhone(editing.phone) : "");
   const phoneInvalid = editsPhone && phone.trim() !== "" && !normalizePhone(phone);
-  const becomesGroup = editsPhone && phone.trim() === "";
+  // Without a number the invitation can be personal (a guest or family whose number isn't known) or a group one
+  const [editKind, setEditKind] = useState<"personal" | "group">(editing && isGroupInvite(editing) ? "group" : "personal");
+  const becomesGroup = editsPhone && phone.trim() === "" && editKind === "group";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState<string[]>([]);
@@ -2210,7 +2353,12 @@ const GuestFormModal: React.FC<{
       if (editing) {
         await api("/api/admin/guests", {
           method: "PATCH",
-          body: JSON.stringify({ id: editing.id, name: name.trim(), ...group, ...(editsPhone ? { phone: phone.trim() } : {}) }),
+          body: JSON.stringify({
+            id: editing.id,
+            name: name.trim(),
+            ...group,
+            ...(editsPhone ? { phone: phone.trim(), personal: editKind === "personal" } : {}),
+          }),
         });
       } else {
         const { guest } = await api<{ guest: Guest }>("/api/admin/guests", {
@@ -2289,14 +2437,46 @@ const GuestFormModal: React.FC<{
               aria-invalid={phoneInvalid}
               className={`${fieldClass} ${phoneInvalid ? "!border-[#d64545]" : ""}`}
             />
-            <span className={`mt-1.5 block text-xs font-normal leading-relaxed ${phoneInvalid ? "text-[#9b1c1c]" : "text-[#8a8374]"}`}>
-              {phoneInvalid
-                ? "Nomor belum valid. Contoh: 0812-3456-7890 atau +62 812-3456-7890."
-                : becomesGroup
-                  ? "Tanpa nomor = undangan grup: linknya dibagikan di grup WhatsApp, tiap tamu membuat QR atas namanya sendiri."
-                  : "Dengan nomor = undangan pribadi: Kirim WA langsung ke nomor ini, dan nama tamu terkunci di form ucapan."}
-            </span>
+            {phoneInvalid ? (
+              <span className="mt-1.5 block text-xs font-normal leading-relaxed text-[#9b1c1c]">
+                Nomor belum valid. Contoh: 0812-3456-7890 atau +62 812-3456-7890.
+              </span>
+            ) : (
+              phone.trim() !== "" && (
+                <span className="mt-1.5 block text-xs font-normal leading-relaxed text-[#8a8374]">
+                  Undangan pribadi: Kirim WA langsung ke nomor ini, dan nama tamu terkunci di form ucapan.
+                </span>
+              )
+            )}
           </label>
+        )}
+
+        {editsPhone && phone.trim() === "" && (
+          <fieldset className="mt-4">
+            <legend className="text-sm font-medium text-[#1f2a22]">Jenis undangan</legend>
+            <div className="mt-1.5 grid grid-cols-2 gap-2">
+              {(
+                [
+                  ["personal", "Pribadi", "Satu tamu / keluarga. QR langsung atas nama ini, nama di form ucapan terisi otomatis."],
+                  ["group", "Grup", "Link dibagikan di grup WhatsApp, tiap tamu membuat QR atas namanya sendiri."],
+                ] as const
+              ).map(([value, label, hint]) => (
+                <label
+                  key={value}
+                  className={`cursor-pointer rounded-lg border px-3 py-2.5 text-sm transition-colors ${
+                    editKind === value ? "border-[#24412f] bg-[#eef6f0]" : "border-[#d9d2c5] hover:bg-[#faf8f4]"
+                  }`}
+                >
+                  <span className="flex items-center gap-2 font-medium text-[#1f2a22]">
+                    <input type="radio" name="invite-kind" value={value} checked={editKind === value} onChange={() => setEditKind(value)} className="accent-[#24412f]" />
+                    {label}
+                  </span>
+                  <span className="mt-1 block text-xs leading-relaxed text-[#8a8374]">{hint}</span>
+                </label>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-[#8a8374]">Link yang sudah terkirim tetap sama, tidak perlu dikirim ulang.</p>
+          </fieldset>
         )}
 
         {canPickGroup && !isGroup && (

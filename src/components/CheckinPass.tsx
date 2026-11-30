@@ -75,10 +75,10 @@ export const CheckinPassDialog: React.FC<CheckinPassDialogProps> = ({ onClose, i
           const res = await fetch(`/api/wishes/guest?g=${encodeURIComponent(id)}`, { cache: "no-store" });
           if (!res.ok && res.status !== 404) lookupFailed = true;
           if (res.ok) {
-            // `locked`: the guest has a WhatsApp number, so this is one person's own link
-            const data = (await res.json()) as { name: string; locked: boolean };
+            // Not a group invitation: one guest's (or family's) own link, so their QR straight away
+            const data = (await res.json()) as { name: string; locked: boolean; group?: boolean };
             if (cancelled) return;
-            if (data.locked) {
+            if (data.group === false || (data.group === undefined && data.locked)) {
               setPass({ id, name: data.name, self: false });
               setView("pass");
               return;

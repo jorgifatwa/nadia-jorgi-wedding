@@ -10,10 +10,12 @@ import type { Attendance } from "./wishValidation";
 // Where a guest entry came from: added in the admin, took a check-in QR from a group / general link, added at the
 // desk, or added in the admin's guest list for a paper invitation (e.g. the parents' guests: no link, no number,
 // optionally filed under a group). An admin entry without a WhatsApp number is a group invitation (its link is shared
-// in a WhatsApp group), not a person: each member who opens it takes a QR under their own name.
+// in a WhatsApp group), not a person: each member who opens it takes a QR under their own name. Unless it is marked
+// `personal`: a personal invitation whose number the admin doesn't have (e.g. "Yusuf & Keluarga", link sent by hand).
 export type GuestSource = "admin" | "self" | "desk" | "paper";
 
-export const isGroupInvite = (guest: Pick<Guest, "phone" | "source">) => (guest.source ?? "admin") === "admin" && !guest.phone;
+export const isGroupInvite = (guest: Pick<Guest, "phone" | "source" | "personal">) =>
+  (guest.source ?? "admin") === "admin" && !guest.phone && !guest.personal;
 
 // Name of the WhatsApp group behind each guest id that wishes can come from: a group invitation itself, and the
 // people who took a QR from it (their QR opens the invitation as them). Wishes show it before the name.
@@ -39,6 +41,8 @@ export interface Guest {
   // Missing on entries saved before the check-in existed (= "admin")
   source?: GuestSource;
   checkedInAt?: string | null;
+  // Admin entries without a number: a personal invitation rather than a group one
+  personal?: boolean;
   // "self" guests: the group invitation they came from (none for the general link); "paper" guests: the group they
   // were filed under, if any
   groupId?: string | null;
@@ -90,6 +94,7 @@ interface GuestRow {
   source: GuestSource;
   checked_in_at: Date | null;
   group_id: string | null;
+  personal: boolean | null;
 }
 
 const fromRow = (row: GuestRow): Guest => ({
@@ -103,6 +108,7 @@ const fromRow = (row: GuestRow): Guest => ({
   source: row.source,
   checkedInAt: toIso(row.checked_in_at),
   groupId: row.group_id,
+  personal: Boolean(row.personal),
 });
 
 export const listGuests = async (): Promise<Guest[]> => {
@@ -159,7 +165,7 @@ export const addPersonIfNameFree = async (
 };
 
 // Guests added in the admin (personal invitations, and group invitations: those without a number)
-export const addGuests = async (entries: { name: string; phone: string | null }[]): Promise<Guest[]> => {
+export const addGuests = async (entries: { name: string; phone: string | null; personal?: boolean }[]): Promise<Guest[]> => {
   const now = new Date().toISOString();
   const added: Guest[] = entries.map((entry) => ({
     id: randomUUID(),
@@ -170,13 +176,14 @@ export const addGuests = async (entries: { name: string; phone: string | null }[
     source: "admin",
     checkedInAt: null,
     groupId: null,
+    personal: Boolean(entry.phone) || Boolean(entry.personal),
   }));
   const sql = await getDb();
   if (sql) {
     if (added.length === 0) return [];
     // One multi-row insert; the identity column keeps the list order (source etc. take their column defaults)
     const rows = await sql<GuestRow[]>`
-      insert into guests ${sql(added.map(({ id, name, phone }) => ({ id, name, phone })), "id", "name", "phone")}
+      insert into guests ${sql(added.map(({ id, name, phone, personal }) => ({ id, name, phone, personal: Boolean(personal) })), "id", "name", "phone", "personal")}
       returning *
     `;
     return rows.map(fromRow);
@@ -184,7 +191,7 @@ export const addGuests = async (entries: { name: string; phone: string | null }[
   return updateJson<Guest[], Guest[]>(GUESTS, [], (guests) => ({ data: [...guests, ...added], result: added }));
 };
 
-type GuestChanges = Partial<Pick<Guest, "name" | "phone" | "sentAt" | "attendance" | "respondedAt" | "checkedInAt" | "groupId">>;
+type GuestChanges = Partial<Pick<Guest, "name" | "phone" | "sentAt" | "attendance" | "respondedAt" | "checkedInAt" | "groupId" | "personal">>;
 
 const COLUMNS: Record<keyof GuestChanges, string> = {
   name: "name",
@@ -194,6 +201,7 @@ const COLUMNS: Record<keyof GuestChanges, string> = {
   respondedAt: "responded_at",
   checkedInAt: "checked_in_at",
   groupId: "group_id",
+  personal: "personal",
 };
 
 export const updateGuest = async (id: string, changes: GuestChanges): Promise<Guest | null> => {
