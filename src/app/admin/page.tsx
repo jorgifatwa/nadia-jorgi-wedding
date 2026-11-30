@@ -1014,6 +1014,8 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
   const [templateOpen, setTemplateOpen] = useState(false);
   // The template as last saved, to throw away unsaved edits when the panel is closed
   const [savedTemplate, setSavedTemplate] = useState("");
+  // The invitation whose name / WhatsApp number is being edited
+  const [editing, setEditing] = useState<Guest | null>(null);
 
   const handleError = useCallback(
     (err: unknown) => {
@@ -1048,6 +1050,12 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
     const initial = setTimeout(load, 0);
     return () => clearTimeout(initial);
   }, [load]);
+
+  // Only the list, so unsaved edits to the message template stay
+  const reloadGuests = async () => {
+    const guestData = await api<{ guests: Guest[] }>("/api/admin/guests");
+    setGuests(guestData.guests.filter((guest) => (guest.source ?? "admin") === "admin"));
+  };
 
   const addEntries = async (entries: { name: string; phone: string }[], kind: "single" | "bulk", onDone: () => void) => {
     if (saving) return;
@@ -1306,7 +1314,7 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
                   <th className="px-4 py-3 font-medium">Nama</th>
                   <th className="w-44 px-4 py-3 font-medium">WhatsApp</th>
                   <th className="w-40 px-4 py-3 font-medium">Status</th>
-                  <th className="w-[430px] px-4 py-3" />
+                  <th className="w-[480px] px-4 py-3" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#efe9de] text-[#1f2a22]">
@@ -1368,6 +1376,9 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
                           onShared={() => !guest.sentAt && setSent(guest, true)}
                           className="w-[86px] px-2 py-1.5 text-xs"
                         />
+                        <Button onClick={() => setEditing(guest)} className="px-2 py-1.5 text-xs">
+                          Edit
+                        </Button>
                         <Button variant="danger" onClick={() => remove(guest)} className="px-2 py-1.5 text-xs">
                           Hapus
                         </Button>
@@ -1388,6 +1399,19 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
           </div>
         </div>
       </div>
+
+      {editing && (
+        <GuestFormModal
+          editing={editing}
+          guests={guests}
+          onSaved={async () => {
+            await reloadGuests();
+            setNotice({ kind: "success", text: "Data undangan diperbarui." });
+          }}
+          onClose={() => setEditing(null)}
+          onAuthError={onAuthError}
+        />
+      )}
 
       {templateOpen && (
         <TemplateDrawer
@@ -2156,6 +2180,12 @@ const GuestFormModal: React.FC<{
   const [name, setName] = useState(editing?.name ?? "");
   const [groupChoice, setGroupChoice] = useState(editing?.groupId && groups.some((g) => g.id === editing.groupId) ? editing.groupId : "");
   const [newGroup, setNewGroup] = useState("");
+  // Invitations made in the admin (personal or group) also have their WhatsApp number edited here. Without a number an
+  // entry is a group invitation, with one a personal invitation.
+  const editsPhone = !!editing && (editing.source ?? "admin") === "admin";
+  const [phone, setPhone] = useState(editing?.phone ? formatPhone(editing.phone) : "");
+  const phoneInvalid = editsPhone && phone.trim() !== "" && !normalizePhone(phone);
+  const becomesGroup = editsPhone && phone.trim() === "";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState<string[]>([]);
@@ -2169,7 +2199,7 @@ const GuestFormModal: React.FC<{
   }, [onClose]);
 
   const creatingGroup = canPickGroup && groupChoice === NEW_GROUP;
-  const valid = name.trim().length >= 2 && (!creatingGroup || newGroup.trim().length >= 2);
+  const valid = name.trim().length >= 2 && (!creatingGroup || newGroup.trim().length >= 2) && !phoneInvalid;
 
   const save = async (addAnother: boolean) => {
     if (!valid || busy) return;
@@ -2178,7 +2208,10 @@ const GuestFormModal: React.FC<{
     const group = canPickGroup && !isGroup ? (creatingGroup ? { newGroup: newGroup.trim() } : { groupId: groupChoice || null }) : {};
     try {
       if (editing) {
-        await api("/api/admin/guests", { method: "PATCH", body: JSON.stringify({ id: editing.id, name: name.trim(), ...group }) });
+        await api("/api/admin/guests", {
+          method: "PATCH",
+          body: JSON.stringify({ id: editing.id, name: name.trim(), ...group, ...(editsPhone ? { phone: phone.trim() } : {}) }),
+        });
       } else {
         const { guest } = await api<{ guest: Guest }>("/api/admin/guests", {
           method: "POST",
@@ -2207,7 +2240,8 @@ const GuestFormModal: React.FC<{
   };
 
   const fieldClass = "mt-1.5 w-full rounded-lg border border-[#d9d2c5] bg-white px-3 py-2 text-sm outline-none focus:border-[#24412f]";
-  const title = editing ? (isGroup ? "Edit Grup" : "Edit Tamu") : "Tambah Tamu Undangan Kertas";
+  const title = editing ? (editsPhone ? "Edit Undangan" : isGroup ? "Edit Grup" : "Edit Tamu") : "Tambah Tamu Undangan Kertas";
+  const nameIsGroup = editsPhone ? becomesGroup : isGroup;
 
   return (
     <div className="admin-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[#1f2a22]/45 backdrop-blur-[2px]" onClick={() => !busy && onClose()}>
@@ -2233,16 +2267,37 @@ const GuestFormModal: React.FC<{
         )}
 
         <label className="mt-5 block text-sm font-medium text-[#1f2a22]">
-          {isGroup ? "Nama grup" : "Nama tamu"}
+          {nameIsGroup ? "Nama grup" : "Nama tamu"}
           <input
             ref={nameRef}
             value={name}
             onChange={(e) => setName(e.target.value)}
             maxLength={80}
-            placeholder={isGroup ? "Contoh: Rekan Kantor Papa" : "Contoh: Bapak Ahmad & Keluarga"}
+            placeholder={nameIsGroup ? "Contoh: Rekan Kantor Papa" : "Contoh: Bapak Ahmad & Keluarga"}
             className={fieldClass}
           />
         </label>
+
+        {editsPhone && (
+          <label className="mt-4 block text-sm font-medium text-[#1f2a22]">
+            No. WhatsApp <span className="font-normal text-[#8a8374]">(opsional)</span>
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              inputMode="tel"
+              placeholder="Contoh: 0812-3456-7890"
+              aria-invalid={phoneInvalid}
+              className={`${fieldClass} ${phoneInvalid ? "!border-[#d64545]" : ""}`}
+            />
+            <span className={`mt-1.5 block text-xs font-normal leading-relaxed ${phoneInvalid ? "text-[#9b1c1c]" : "text-[#8a8374]"}`}>
+              {phoneInvalid
+                ? "Nomor belum valid. Contoh: 0812-3456-7890 atau +62 812-3456-7890."
+                : becomesGroup
+                  ? "Tanpa nomor = undangan grup: linknya dibagikan di grup WhatsApp, tiap tamu membuat QR atas namanya sendiri."
+                  : "Dengan nomor = undangan pribadi: Kirim WA langsung ke nomor ini, dan nama tamu terkunci di form ucapan."}
+            </span>
+          </label>
+        )}
 
         {canPickGroup && !isGroup && (
           <label className="mt-4 block text-sm font-medium text-[#1f2a22]">

@@ -102,6 +102,16 @@ export const PATCH = withErrors(async (request: Request) => {
     // Fields left out keep their current value
     const entry = parseEntry({ name: body.name ?? current.name, phone: body.phone !== undefined ? body.phone : (current.phone ?? "") });
     if (typeof entry === "string") return Response.json({ error: entry }, { status: 400 });
+    // A number turns a group invitation into a personal one; its members would lose their group
+    if (isGroupInvite(current) && entry.phone) {
+      const members = (await listGuests()).filter((guest) => guest.groupId === current.id).length;
+      if (members > 0) {
+        return Response.json(
+          { error: `Undangan grup ini sudah punya ${members} anggota, jadi tidak bisa diberi nomor WhatsApp. Buat undangan pribadi baru untuk nomor ini.` },
+          { status: 409 },
+        );
+      }
+    }
     Object.assign(changes, entry);
   }
   if (typeof body.sent === "boolean") changes.sentAt = body.sent ? new Date().toISOString() : null;
