@@ -12,7 +12,8 @@ const NAME_MAX = 80;
 export const GET = withErrors(async () => {
   if (!(await isCheckinRequest())) return checkinUnauthorized();
   const all = await listGuests();
-  const groupNames = new Map(all.filter(isGroupInvite).map((guest) => [guest.id, guest.name]));
+  // The invitation each person took their QR from (a group one, or one later turned into a personal invitation)
+  const groupNames = new Map(all.filter((guest) => (guest.source ?? "admin") === "admin").map((guest) => [guest.id, guest.name]));
   const guests = all
     .filter((guest) => !isGroupInvite(guest))
     .map(({ id, name, source, checkedInAt, groupId }) => ({

@@ -52,7 +52,7 @@ type Tab = "wishes" | "guests" | "invites" | "checkin";
 const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
   const res = await fetch(url, { cache: "no-store", ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error ?? "Terjadi kesalahan."), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error ?? "Terjadi kesalahan."), { status: res.status, data });
   return data as T;
 };
 
@@ -1018,6 +1018,8 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
   // Invitations without a number ticked for "Jadikan Pribadi / Grup"
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [changingKind, setChangingKind] = useState(false);
+  // Invitations left as groups because someone already took a QR from their link, waiting for "Tetap Jadikan Pribadi"
+  const [withMembers, setWithMembers] = useState<{ id: string; name: string; members: number }[]>([]);
   const [previewId, setPreviewId] = useState<string | null>(null);
   // The message template and its preview live in a side panel, so the guest list gets the full width
   const [templateOpen, setTemplateOpen] = useState(false);
@@ -1172,22 +1174,22 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
       return next;
     });
 
-  const changeKind = async (personal: boolean) => {
-    if (changingKind || selected.size === 0) return;
+  // `force` turns the invitations whose link someone already took a QR from into personal ones too (after the admin
+  // confirmed it in the yellow bar); otherwise those are kept aside for that confirmation
+  const changeKind = async (personal: boolean, ids: string[] = [...selected], force = false) => {
+    if (changingKind || ids.length === 0) return;
     setChangingKind(true);
     setNotice(null);
     try {
-      const data = await api<{ changed: number; skipped: string[] }>("/api/admin/guests", {
+      const data = await api<{ changed: number; skipped: { id: string; name: string; members: number }[] }>("/api/admin/guests", {
         method: "PATCH",
-        body: JSON.stringify({ setPersonal: { ids: [...selected], personal } }),
+        body: JSON.stringify({ setPersonal: { ids, personal, force } }),
       });
       await reloadGuests();
       setSelected(new Set());
+      setWithMembers(data.skipped);
       const kindLabel = personal ? "undangan pribadi" : "undangan grup";
-      const skipped = data.skipped.length
-        ? `\n${data.skipped.length} tetap undangan grup karena sudah ada tamu yang membuat QR dari linknya: ${data.skipped.join(", ")}.`
-        : "";
-      setNotice({ kind: data.skipped.length && !data.changed ? "error" : "success", text: `${data.changed} undangan diubah menjadi ${kindLabel}.${skipped}` });
+      if (data.changed > 0 || data.skipped.length === 0) setNotice({ kind: "success", text: `${data.changed} undangan diubah menjadi ${kindLabel}.` });
     } catch (err) {
       handleError(err);
     } finally {
@@ -1390,6 +1392,28 @@ const InvitesTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
               {loading ? "Memuat..." : "Muat Ulang"}
             </Button>
           </div>
+
+          {withMembers.length > 0 && (
+            <div className="mt-3 rounded-xl border border-[#ecd9b0] bg-[#fdf6e7] px-4 py-3 text-sm text-[#5c4413]">
+              <p className="font-medium">
+                {withMembers.length} undangan belum diubah karena sudah ada orang yang membuat QR dari linknya:{" "}
+                {withMembers.map((g) => `${g.name} (${g.members} orang)`).join(", ")}.
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-[#7a5d22]">
+                Jika tetap dijadikan pribadi: orang tersebut tetap terdaftar dan QR yang sudah ia simpan tetap bisa dipakai check-in.
+                Undangan ini juga akan punya QR sendiri atas nama undangannya, jadi cukup salah satu QR yang dipakai saat datang.
+              </p>
+              <div className="mt-2.5 flex gap-2">
+                <Button variant="primary" onClick={() => changeKind(true, withMembers.map((g) => g.id), true)} disabled={changingKind}>
+                  {changingKind && <Spinner />}
+                  Tetap Jadikan Pribadi
+                </Button>
+                <Button onClick={() => setWithMembers([])} disabled={changingKind}>
+                  Biarkan Tetap Grup
+                </Button>
+              </div>
+            </div>
+          )}
 
           {selected.size > 0 && (
             <div className="mt-3 flex items-center gap-3 rounded-xl border border-[#c9dccf] bg-[#eef6f0] px-4 py-2.5 text-sm text-[#1f3a2a]">
@@ -1628,7 +1652,8 @@ const CheckinTab: React.FC<{ onAuthError: () => void }> = ({ onAuthError }) => {
         api<{ guests: Guest[] }>("/api/admin/guests"),
         api<{ pinSet: boolean }>("/api/admin/checkin-pin"),
       ]);
-      setGroupNames(new Map(guestData.guests.filter(isGroupInvite).map((g) => [g.id, g.name])));
+      // The invitation each person took their QR from (also one later turned into a personal invitation)
+      setGroupNames(new Map(guestData.guests.filter((g) => (g.source ?? "admin") === "admin").map((g) => [g.id, g.name])));
       setGuests(guestData.guests.filter((g) => !isGroupInvite(g)));
       setPinSet(pinData.pinSet);
     } catch (err) {
@@ -1924,8 +1949,8 @@ const KIND_FILTERS = [
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 const buildGuestList = (guests: Guest[], wishes: Wish[]): GuestListRow[] => {
-  const groups = guests.filter(isGroupInvite);
-  const groupNames = new Map(groups.map((g) => [g.id, g.name]));
+  // Also invitations turned personal after someone took a QR from their link: those people still show where they came from
+  const groupNames = new Map(guests.filter((g) => (g.source ?? "admin") === "admin").map((g) => [g.id, g.name]));
   // Newest first, so the first match is the latest answer
   const byNewest = [...wishes].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return guests
@@ -2331,6 +2356,8 @@ const GuestFormModal: React.FC<{
   const becomesGroup = editsPhone && phone.trim() === "" && editKind === "group";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A group invitation becoming personal while people already took a QR from its link: asked before saving
+  const [membersWarning, setMembersWarning] = useState<number | null>(null);
   const [added, setAdded] = useState<string[]>([]);
   const nameRef = useRef<HTMLInputElement | null>(null);
 
@@ -2344,7 +2371,7 @@ const GuestFormModal: React.FC<{
   const creatingGroup = canPickGroup && groupChoice === NEW_GROUP;
   const valid = name.trim().length >= 2 && (!creatingGroup || newGroup.trim().length >= 2) && !phoneInvalid;
 
-  const save = async (addAnother: boolean) => {
+  const save = async (addAnother: boolean, force = false) => {
     if (!valid || busy) return;
     setBusy(true);
     setError(null);
@@ -2358,6 +2385,7 @@ const GuestFormModal: React.FC<{
             name: name.trim(),
             ...group,
             ...(editsPhone ? { phone: phone.trim(), personal: editKind === "personal" } : {}),
+            ...(force ? { force: true } : {}),
           }),
         });
       } else {
@@ -2380,7 +2408,9 @@ const GuestFormModal: React.FC<{
         onClose();
       }
     } catch (err) {
-      if ((err as { status?: number }).status === 401) onAuthError();
+      const { status, data } = err as { status?: number; data?: { code?: string; members?: number } };
+      if (status === 401) onAuthError();
+      else if (data?.code === "has_members") setMembersWarning(data.members ?? 1);
       else setError((err as Error).message);
     } finally {
       setBusy(false);
@@ -2508,6 +2538,24 @@ const GuestFormModal: React.FC<{
         )}
 
         {error && <p className="mt-4 whitespace-pre-line rounded-lg bg-[#fdf1f1] p-3 text-sm text-[#9b1c1c]">{error}</p>}
+        {membersWarning !== null && (
+          <div className="mt-4 rounded-lg border border-[#ecd9b0] bg-[#fdf6e7] p-3 text-sm text-[#5c4413]">
+            <p className="font-medium">{membersWarning} orang sudah membuat QR dari link undangan ini.</p>
+            <p className="mt-1 text-xs leading-relaxed text-[#7a5d22]">
+              Jika tetap dijadikan pribadi: orang tersebut tetap terdaftar dan QR yang sudah ia simpan tetap bisa dipakai check-in.
+              Undangan ini juga akan punya QR sendiri atas nama undangannya, jadi cukup salah satu QR yang dipakai saat datang.
+            </p>
+            <div className="mt-2.5 flex gap-2">
+              <Button type="button" variant="primary" onClick={() => save(false, true)} disabled={busy}>
+                {busy && <Spinner />}
+                Tetap Simpan
+              </Button>
+              <Button type="button" onClick={() => setMembersWarning(null)} disabled={busy}>
+                Batal
+              </Button>
+            </div>
+          </div>
+        )}
         {added.length > 0 && (
           <p className="mt-4 rounded-lg bg-[#eef6f0] p-3 text-sm text-[#1f6b3a] [overflow-wrap:anywhere]">
             ✓ Ditambahkan ({added.length}): {added.slice(0, 5).join(", ")}

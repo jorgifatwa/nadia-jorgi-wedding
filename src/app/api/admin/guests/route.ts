@@ -95,26 +95,30 @@ export const PATCH = withErrors(async (request: Request) => {
     resetSent?: unknown;
     personal?: unknown;
     setPersonal?: unknown;
+    // Confirmed in the admin: turn a group invitation with members into a personal one anyway (see below)
+    force?: unknown;
   };
   // "Reset semua status": every invitation back to "Belum dikirim"
   if (body.resetSent === "all") return Response.json({ reset: await resetAllSent() });
 
-  // Several invitations without a number at once: { setPersonal: { ids, personal } }. A group invitation that already
-  // has members stays a group (its members would lose their group); those are reported as skipped.
+  // Several invitations without a number at once: { setPersonal: { ids, personal, force } }. A group invitation that
+  // already has members (people who took a QR from its link) is skipped and reported unless `force` confirms it: those
+  // people stay on the list with their own QR, still filed under the invitation they came from.
   if (body.setPersonal && typeof body.setPersonal === "object") {
-    const { ids, personal } = body.setPersonal as { ids?: unknown; personal?: unknown };
+    const { ids, personal, force } = body.setPersonal as { ids?: unknown; personal?: unknown; force?: unknown };
     if (!Array.isArray(ids) || ids.length === 0 || ids.length > 1000 || typeof personal !== "boolean") {
       return Response.json({ error: "Pilih tamu yang akan diubah." }, { status: 400 });
     }
     const all = await listGuests();
     const changed: Guest[] = [];
-    const skipped: string[] = [];
+    const skipped: { id: string; name: string; members: number }[] = [];
     for (const id of new Set(ids.filter((id): id is string => typeof id === "string"))) {
       const guest = all.find((g) => g.id === id);
       // Only invitations made in the admin without a number have a kind to change
       if (!guest || (guest.source ?? "admin") !== "admin" || guest.phone || Boolean(guest.personal) === personal) continue;
-      if (personal && membersOf(all, guest.id) > 0) {
-        skipped.push(guest.name);
+      const members = membersOf(all, guest.id);
+      if (personal && members > 0 && force !== true) {
+        skipped.push({ id: guest.id, name: guest.name, members });
         continue;
       }
       const updated = await updateGuest(guest.id, { personal });
@@ -136,13 +140,16 @@ export const PATCH = withErrors(async (request: Request) => {
       personal: typeof body.personal === "boolean" ? body.personal : Boolean(current.personal),
     });
     if (typeof entry === "string") return Response.json({ error: entry }, { status: 400 });
-    // Turning a group invitation into a personal one (a number, or marked personal) would leave its members groupless
-    if (isGroupInvite(current) && !isGroupInvite({ ...current, ...entry })) {
+    // Turning a group invitation that has members into a personal one is asked first (the admin confirms with `force`):
+    // the people who took a QR from its link stay on the list and their QR keeps working
+    if (isGroupInvite(current) && !isGroupInvite({ ...current, ...entry }) && body.force !== true) {
       const members = membersOf(await listGuests(), current.id);
       if (members > 0) {
         return Response.json(
           {
-            error: `Undangan grup ini sudah punya ${members} anggota yang membuat QR dari linknya, jadi tetap harus berupa undangan grup. Buat undangan pribadi baru jika perlu.`,
+            error: `${members} orang sudah membuat QR dari link undangan ini.`,
+            code: "has_members",
+            members,
           },
           { status: 409 },
         );
