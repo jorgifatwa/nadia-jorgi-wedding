@@ -889,6 +889,44 @@ html {
 }
 
 /* Reception desk: bar running down while a successful check-in pop-up closes itself */
+.kiosk-fade {
+  animation: adminFadeIn 200ms ease-out;
+}
+
+.kiosk-pop {
+  animation: kioskPop 380ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+@keyframes kioskPop {
+  from {
+    transform: scale(0.85);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+/* A soft gold line sweeping the kiosk's camera frame, to show it is scanning */
+.kiosk-scanline {
+  top: 14%;
+  animation: kioskScan 2.4s ease-in-out infinite alternate;
+}
+
+@keyframes kioskScan {
+  to {
+    top: 86%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kiosk-scanline,
+  .kiosk-pop {
+    animation: none;
+  }
+}
+
 .checkin-result-timer {
   animation: checkinResultTimer linear forwards;
 }
