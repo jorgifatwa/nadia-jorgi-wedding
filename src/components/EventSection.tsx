@@ -149,7 +149,7 @@ export const EventSection: React.FC<EventSectionProps> = ({
   const background: Box = [220 - (BACKGROUND[2] * bgScale) / 2, 0, BACKGROUND[2] * bgScale, BACKGROUND[3] * bgScale];
 
   return (
-    <section
+    <section data-cq="inline"
       id="section-event"
       className="reveal-scope"
       data-reveal-style="unfold"

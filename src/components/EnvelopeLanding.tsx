@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useWeddingAudio } from "./WeddingAudio";
-import { ClippedImage, MEDIA, canvasText, u } from "./canvasLayout";
+import { CQH, ClippedImage, MEDIA, canvasText, u } from "./canvasLayout";
 import { LottieSparkle } from "./LottieSparkle";
 import {
   CLOSED_FLAP_CLIP,
@@ -54,7 +54,7 @@ const PAPER_CENTER = { x: CLOSED_PAPER.x + CLOSED_PAPER.w / 2, y: CLOSED_PAPER.y
 const FIT = "var(--s1-fit, 1)";
 const travelFrom = {
   "--travel-x": `calc(${u(220 - BODY_CENTER.x)} + ${u(PAPER_CENTER.x - 220)} / ${FIT})`,
-  "--travel-y": `calc((50cqh - ${u(CANVAS_H / 2 - PAPER_CENTER.y)}) / ${FIT} - ${u(BODY_CENTER.y)})`,
+  "--travel-y": `calc((${CQH} * 50 - ${u(CANVAS_H / 2 - PAPER_CENTER.y)}) / ${FIT} - ${u(BODY_CENTER.y)})`,
   "--travel-sx": `calc(${(CLOSED_PAPER.w / ENVELOPE_BODY[2]).toFixed(4)} / ${FIT})`,
   "--travel-sy": `calc(${(CLOSED_PAPER.h / ENVELOPE_BODY[3]).toFixed(4)} / ${FIT})`,
   // The card starts tucked inside, its top at the envelope opening
@@ -128,12 +128,13 @@ const TiltedSparkle: React.FC<{ center: [x: number, y: number] }> = ({ center })
   />
 );
 
-// Landing canvas: full width, centred vertically
+// Landing canvas: full width (100% of the landing, which fills the screen; the same as 100cqw, and independent of
+// container query units), centred vertically
 const canvasStyle: React.CSSProperties = {
   position: "absolute",
   left: "50%",
   top: "50%",
-  width: "100cqw",
+  width: "100%",
   aspectRatio: `440 / ${CANVAS_H}`,
   transform: "translate(-50%, -50%)",
   containerType: "inline-size",
@@ -241,6 +242,7 @@ export const EnvelopeLanding: React.FC<EnvelopeLandingProps> = ({ onOpen, onFini
       onClick={handleClick}
       role="button"
       aria-label="Buka undangan"
+      data-cq="size"
       className={stageClass}
       style={{
         position: "absolute",
@@ -255,7 +257,7 @@ export const EnvelopeLanding: React.FC<EnvelopeLandingProps> = ({ onOpen, onFini
       }}
     >
       {/* Layer 1: drapery, floor florals and the heading */}
-      <div style={canvasStyle} className="reveal-scope">
+      <div data-cq="inline" style={canvasStyle} className="reveal-scope">
         {/* Emerald drapery with damask carpet, extended above and below the canvas */}
         <MirroredDrapery y={BG[1] - BG[3]} />
         <MirroredDrapery y={BG[1] + BG[3]} />
@@ -420,7 +422,7 @@ export const EnvelopeLanding: React.FC<EnvelopeLandingProps> = ({ onOpen, onFini
       </div>
 
       {/* Layer 4: the closed envelope (body and foldable flap), its sparkles, wax seal and florals */}
-      <div style={canvasStyle} className="reveal-scope">
+      <div data-cq="inline" style={canvasStyle} className="reveal-scope">
         <ClosedEnvelopePart box={CLOSED_ENVELOPE} clipPath={CLOSED_REST_CLIP} className="env-closed-rest" />
         <ClosedEnvelopePart box={CLOSED_ENVELOPE} clipPath={CLOSED_FLAP_CLIP} className="env-flap" />
         <div className="env-fade" style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>

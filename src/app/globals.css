@@ -589,19 +589,19 @@ html {
 
 @keyframes envFlapClose {
   from {
-    transform: perspective(70cqw) rotateX(0deg);
+    transform: perspective(calc(var(--cqw, 1cqw) * 70)) rotateX(0deg);
   }
   to {
-    transform: perspective(70cqw) rotateX(-90deg);
+    transform: perspective(calc(var(--cqw, 1cqw) * 70)) rotateX(-90deg);
   }
 }
 
 @keyframes envFlapOpen {
   from {
-    transform: perspective(70cqw) rotateX(90deg);
+    transform: perspective(calc(var(--cqw, 1cqw) * 70)) rotateX(90deg);
   }
   to {
-    transform: perspective(70cqw) rotateX(0deg);
+    transform: perspective(calc(var(--cqw, 1cqw) * 70)) rotateX(0deg);
   }
 }
 
@@ -993,22 +993,22 @@ html {
     opacity: 0.9;
   }
   25% {
-    translate: var(--sway) calc(25cqh - 30px);
+    translate: var(--sway) calc(var(--cqh, 1cqh) * 25 - 30px);
     rotate: 80deg;
   }
   50% {
-    translate: calc(var(--sway) * -1) calc(50cqh - 15px);
+    translate: calc(var(--sway) * -1) calc(var(--cqh, 1cqh) * 50 - 15px);
     rotate: 170deg;
   }
   75% {
-    translate: var(--sway) 75cqh;
+    translate: var(--sway) calc(var(--cqh, 1cqh) * 75);
     rotate: 260deg;
   }
   94% {
     opacity: 0.9;
   }
   100% {
-    translate: 0 calc(100cqh + 30px);
+    translate: 0 calc(var(--cqh, 1cqh) * 100 + 30px);
     rotate: 340deg;
     opacity: 0;
   }
@@ -1143,7 +1143,7 @@ html {
   }
   100% {
     opacity: 0;
-    translate: calc(var(--dx) * 1.4) calc(var(--dy) + 22cqw);
+    translate: calc(var(--dx) * 1.4) calc(var(--dy) + var(--cqw, 1cqw) * 22);
     rotate: var(--spin);
   }
 }

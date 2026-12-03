@@ -102,7 +102,7 @@ export const ClosingSection: React.FC<ClosingSectionProps> = ({
   groomName = "Jorgi",
 }) => {
   return (
-    <section
+    <section data-cq="inline"
       id="section-closing"
       className="reveal-scope"
       data-reveal-style="cinematic"

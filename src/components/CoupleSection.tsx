@@ -68,7 +68,7 @@ export const CoupleSection: React.FC<CoupleSectionProps> = ({
   groomBio = ["Putra Kedua dari", "Bapak Alm. Revin Suwargana", "& Ibu Enok Rosita"],
 }) => {
   return (
-    <section
+    <section data-cq="inline"
       id="section-couple"
       className="reveal-scope"
       style={{

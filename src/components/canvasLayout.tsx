@@ -2,8 +2,13 @@ import React from "react";
 
 // Reference (Canva) sections are authored on a 440px-wide canvas and scale linearly with width.
 // Sections using these helpers set `containerType: "inline-size"` on their root so `cqw` resolves to the section width.
+// The unit is `var(--cqw, 1cqw)`: browsers with container query units use 1cqw as is; on those without (older iOS),
+// a small script in the page head sets --cqw / --cqh on every container (see cqFallback.ts), so the layout still holds.
 export const CANVAS_W = 440;
-export const u = (px: number) => `${((px / CANVAS_W) * 100).toFixed(4)}cqw`;
+export const CQW = "var(--cqw, 1cqw)";
+export const CQH = "var(--cqh, 1cqh)";
+export const u = (px: number) => `calc(${CQW} * ${((px / CANVAS_W) * 100).toFixed(4)})`;
+// Containers carry data-cq="inline" (width only, like container-type: inline-size) or data-cq="size" for that script
 
 export const MEDIA = "/drapery_assets/media";
 

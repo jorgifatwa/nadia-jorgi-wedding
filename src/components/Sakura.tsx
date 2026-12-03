@@ -142,7 +142,7 @@ export const SakuraLayer: React.FC<{
   if (reducedMotion) return null;
 
   return (
-    <div ref={layerRef} className="sakura-layer" data-density={DENSITY_OPENING} aria-hidden="true">
+    <div ref={layerRef} className="sakura-layer" data-cq="size" data-density={DENSITY_OPENING} aria-hidden="true">
       <div className="sakura-rain-group">
       {raining &&
         RAIN.map((petal, i) => (

@@ -101,7 +101,7 @@ export const GiftSection: React.FC<GiftSectionProps> = ({
   };
 
   return (
-    <section
+    <section data-cq="inline"
       id="section-gift"
       className="reveal-scope"
       data-reveal-style="unwrap"

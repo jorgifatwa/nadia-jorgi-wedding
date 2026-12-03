@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { CQ_FALLBACK_SCRIPT } from "@/lib/cqFallback";
 
 const TITLE = "The Wedding of Nadia & Jorgi";
 const DESCRIPTION = "Sabtu, 5 Desember 2026 · Menara BP Jamsostek Lantai 9, Jakarta Selatan. Kami mengundang Anda untuk hadir dan memberikan doa restu.";
@@ -51,6 +52,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="id" className="h-full antialiased">
+      <head>
+        {/* Sizes for browsers without container query units (older iOS); does nothing elsewhere */}
+        <script dangerouslySetInnerHTML={{ __html: CQ_FALLBACK_SCRIPT }} />
+      </head>
       <body className="min-h-full bg-[#0a140e] text-[#f5efe6] selection:bg-[#800020] selection:text-white overflow-x-hidden">
         {children}
       </body>

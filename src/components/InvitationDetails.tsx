@@ -73,7 +73,7 @@ export const InvitationDetails: React.FC<InvitationDetailsProps> = ({ introPlaye
   return (
     // The canvas is narrower than the screen on short screens (SECTION1_FIT_WIDTH); the drapery bleeds past its sides
     <div style={{ position: "relative", width: "100%", flexShrink: 0, overflow: "hidden", backgroundColor: "#060e0a" }}>
-      <div
+      <div data-cq="inline"
         className="reveal-scope"
         style={{
           position: "relative",

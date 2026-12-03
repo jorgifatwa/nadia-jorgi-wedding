@@ -159,7 +159,7 @@ export const GallerySection: React.FC<GallerySectionProps> = ({ title = "Gallery
   };
 
   return (
-    <section
+    <section data-cq="inline"
       id="section-gallery"
       className="reveal-scope"
       style={{

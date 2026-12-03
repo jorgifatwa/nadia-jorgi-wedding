@@ -232,7 +232,7 @@ export const WishesSection: React.FC = () => {
   const absentCount = wishes.filter((w) => w.attendance === "tidak_hadir").length;
 
   return (
-    <section
+    <section data-cq="inline"
       id="section-wishes"
       className="reveal-scope"
       data-reveal-style="slide"
