@@ -74,6 +74,75 @@ const Spinner: React.FC<{ className?: string }> = ({ className = "h-4 w-4" }) =>
   </svg>
 );
 
+// Full screen without the browser's bars. Android, iPad and computers support it on a tap; iPhone Safari doesn't (there
+// the page is added to the Home Screen instead, see checkin.webmanifest and InstallHint)
+type FullscreenDoc = Document & { webkitFullscreenElement?: Element | null; webkitFullscreenEnabled?: boolean; webkitExitFullscreen?: () => Promise<void> };
+type FullscreenEl = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> };
+
+const fullscreenElement = () => document.fullscreenElement ?? (document as FullscreenDoc).webkitFullscreenElement ?? null;
+
+const enterFullscreen = () => {
+  const el = document.documentElement as FullscreenEl;
+  const request = el.requestFullscreen?.bind(el) ?? el.webkitRequestFullscreen?.bind(el);
+  return request ? Promise.resolve(request()).catch(() => {}) : Promise.resolve();
+};
+
+const exitFullscreen = () => {
+  const doc = document as FullscreenDoc;
+  if (!fullscreenElement()) return;
+  const exit = doc.exitFullscreen?.bind(doc) ?? doc.webkitExitFullscreen?.bind(doc);
+  if (exit) Promise.resolve(exit()).catch(() => {});
+};
+
+// Opened from the Home Screen (no browser bars at all)
+const isStandalone = () =>
+  window.matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+
+const useFullscreen = () => {
+  const [state, setState] = useState({ supported: false, active: false, standalone: false });
+  useEffect(() => {
+    const doc = document as FullscreenDoc;
+    const read = () =>
+      setState({ supported: Boolean(doc.fullscreenEnabled || doc.webkitFullscreenEnabled), active: fullscreenElement() !== null, standalone: isStandalone() });
+    const initial = setTimeout(read, 0);
+    document.addEventListener("fullscreenchange", read);
+    document.addEventListener("webkitfullscreenchange", read);
+    return () => {
+      clearTimeout(initial);
+      document.removeEventListener("fullscreenchange", read);
+      document.removeEventListener("webkitfullscreenchange", read);
+    };
+  }, []);
+  const toggle = () => (state.active ? exitFullscreen() : void enterFullscreen());
+  return { ...state, toggle };
+};
+
+const FullscreenIcon: React.FC<{ active: boolean; className?: string }> = ({ active, className = "h-4 w-4" }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    {active ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
+  </svg>
+);
+
+// iPhone (no full screen API): how to get rid of Safari's bars, shown until the page runs from the Home Screen
+const InstallHint: React.FC = () => {
+  const { supported, standalone } = useFullscreen();
+  const [hidden, setHidden] = useState(false);
+  if (supported || standalone || hidden) return null;
+  return (
+    <div className="flex items-start gap-3 rounded-2xl border border-[#e5dfd3] bg-white p-4 text-sm">
+      <FullscreenIcon active={false} className="mt-0.5 h-5 w-5 shrink-0 text-[#24412f]" />
+      <p className="min-w-0 flex-1 leading-relaxed text-[#3d463f]">
+        <span className="font-semibold text-[#1f2a22]">Layar penuh di iPhone:</span> ketuk tombol Bagikan di Safari, pilih{" "}
+        <span className="font-medium">Tambahkan ke Layar Utama</span>, lalu buka &ldquo;Check-in&rdquo; dari Layar Utama. Halaman terbuka tanpa
+        bar browser.
+      </p>
+      <button type="button" onClick={() => setHidden(true)} aria-label="Tutup petunjuk" className="shrink-0 text-[#8a8374]">
+        ✕
+      </button>
+    </div>
+  );
+};
+
 const PinScreen: React.FC<{ pinSet: boolean; onLoggedIn: () => void }> = ({ pinSet, onLoggedIn }) => {
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -527,13 +596,14 @@ const Kiosk: React.FC<{ onExit: () => void; onLoggedOut: () => void }> = ({ onEx
   );
 
   const { videoRef, error } = useQrCamera("user", onCode, ", lalu muat ulang halaman ini");
+  const fullscreen = useFullscreen();
 
   const tryExit = async (value: string) => {
     setPinError(null);
     try {
       await api("/api/checkin/session", { method: "POST", body: JSON.stringify({ pin: value }) });
       saveKiosk(false);
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      exitFullscreen();
       onExit();
     } catch (err) {
       setPinError((err as Error).message);
@@ -590,6 +660,17 @@ const Kiosk: React.FC<{ onExit: () => void; onLoggedOut: () => void }> = ({ onEx
       <p className="absolute bottom-[2.5vmin] left-[3vmin] mt-0 text-[min(2.4vmin,15px)] opacity-70" style={{ fontFamily: SERIF_FONT }} aria-live="polite">
         {count === null ? "" : `${count} tamu telah hadir`}
       </p>
+      {fullscreen.supported && !fullscreen.active && (
+        <button
+          type="button"
+          onClick={fullscreen.toggle}
+          className="absolute right-[2.5vmin] top-[2.5vmin] flex items-center gap-2 rounded-full bg-black/30 px-3.5 py-2 text-[min(2.4vmin,15px)] backdrop-blur-sm"
+          style={{ border: `1px solid ${GOLD}88`, color: CREAM, fontFamily: SERIF_FONT }}
+        >
+          <FullscreenIcon active={false} className="h-[1.1em] w-[1.1em]" />
+          Layar penuh
+        </button>
+      )}
       <button
         type="button"
         onClick={() => setExitOpen(true)}
@@ -744,6 +825,7 @@ const Desk: React.FC<{ onLoggedOut: () => void; onKiosk: () => void }> = ({ onLo
     onLoggedOut();
   };
 
+  const fullscreen = useFullscreen();
   const checkedIn = guests.filter((g) => g.checkedInAt).length;
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => {
@@ -758,7 +840,8 @@ const Desk: React.FC<{ onLoggedOut: () => void; onKiosk: () => void }> = ({ onLo
 
   return (
     <div className="admin-root min-h-dvh bg-[#f6f3ee] font-sans text-[#1f2a22]">
-      <header className="sticky top-0 z-10 border-b border-[#e5dfd3] bg-white/95 backdrop-blur">
+      {/* Opened from the Home Screen the page runs under the status bar: the header keeps clear of it */}
+      <header className="sticky top-0 z-10 border-b border-[#e5dfd3] bg-white/95 pt-[env(safe-area-inset-top)] backdrop-blur">
         <div className="mx-auto flex max-w-lg items-center gap-3 px-4 py-3">
           <div className="min-w-0">
             <div className="text-[11px] font-medium uppercase tracking-[0.2em] text-[#8a8374]">Penerima Tamu</div>
@@ -777,7 +860,18 @@ const Desk: React.FC<{ onLoggedOut: () => void; onKiosk: () => void }> = ({ onLo
               )}
             </div>
           </div>
-          <button type="button" onClick={logout} className="ml-1 rounded-lg border border-[#d9d2c5] px-2.5 py-1.5 text-xs font-medium text-[#3d463f]">
+          {fullscreen.supported && (
+            <button
+              type="button"
+              onClick={fullscreen.toggle}
+              aria-label={fullscreen.active ? "Keluar dari layar penuh" : "Layar penuh"}
+              title={fullscreen.active ? "Keluar dari layar penuh" : "Layar penuh"}
+              className="ml-1 flex h-8 w-8 items-center justify-center rounded-lg border border-[#d9d2c5] text-[#3d463f]"
+            >
+              <FullscreenIcon active={fullscreen.active} />
+            </button>
+          )}
+          <button type="button" onClick={logout} className="rounded-lg border border-[#d9d2c5] px-2.5 py-1.5 text-xs font-medium text-[#3d463f]">
             Keluar
           </button>
         </div>
@@ -785,6 +879,7 @@ const Desk: React.FC<{ onLoggedOut: () => void; onKiosk: () => void }> = ({ onLo
 
       <main className="mx-auto flex max-w-lg flex-col gap-4 px-4 py-4 pb-16">
         {loadError && <p className="rounded-lg bg-[#fdf1f1] p-3 text-sm text-[#9b1c1c]">{loadError}</p>}
+        <InstallHint />
 
         {scanning ? (
           <Scanner onCode={onCode} onStop={() => setScanning(false)} />
@@ -936,7 +1031,7 @@ export default function CheckinPage() {
       onKiosk={() => {
         saveKiosk(true);
         // Full screen needs this tap; the kiosk works without it too
-        document.documentElement.requestFullscreen?.().catch(() => {});
+        enterFullscreen();
         setKiosk(true);
       }}
     />
